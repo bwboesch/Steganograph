@@ -17,6 +17,7 @@
 
 import { encrypt, decrypt } from "./crypto";
 import { embedBits, extractBits, blockCapacity } from "./dct";
+import { StegoError, requireHeader, toProbe, type HeaderRead, type ProbeResult } from "./errors";
 
 const MAGIC = new Uint8Array([0x53, 0x54, 0x47, 0x52]); // "STGR"
 const VERSION = 1;
@@ -103,7 +104,8 @@ export async function encodeRobust(
 
   const cap = blockCapacity(image);
   if (total > cap) {
-    throw new Error(
+    throw new StegoError(
+      "TOO_LARGE",
       `message too large for robust mode (need ${total} blocks, capacity ${cap}; ` +
         `max ~${robustMessageCapacityBytes(image)} bytes for this image)`,
     );
@@ -115,42 +117,43 @@ export async function encodeRobust(
   return embedBits(image, bits, { step: STEP });
 }
 
-/**
- * Decode a robust-mode message from `image`. Supply `password` if encrypted.
- * Throws on a bad header (not a robust stego image, or it was resized), a
- * wrong/missing password, or a declared length that can't fit the image.
- */
-export async function decodeRobust(image: ImageData, password?: string): Promise<string> {
+/** Read the ECC-protected public header (no password needed). */
+function readHeader(image: ImageData): HeaderRead {
   const cap = blockCapacity(image);
-  if (cap < HEADER_REGION) {
-    throw new Error("image too small to hold a robust-mode message");
-  }
+  if (cap < HEADER_REGION) return { status: "none" };
 
   const headerBits = repDecode(extractBits(image, HEADER_REGION, { step: STEP }), HEADER_BITS, R_HEADER);
   const header = bitsToBytes(headerBits);
-
   for (let i = 0; i < MAGIC.length; i++) {
-    if (header[i] !== MAGIC[i]) {
-      throw new Error("no robust-mode message found (bad magic — wrong mode, or the image was resized)");
-    }
+    if (header[i] !== MAGIC[i]) return { status: "none" };
   }
-  if (header[4] !== VERSION) {
-    throw new Error(`unsupported robust version: ${header[4]}`);
-  }
+  const version = header[4];
+  if (version !== VERSION) return { status: "version", version };
 
-  const flags = header[5];
-  const encrypted = !!(flags & FLAG_ENCRYPTED);
+  const encrypted = !!(header[5] & FLAG_ENCRYPTED);
   const length = new DataView(header.buffer, header.byteOffset, HEADER_BYTES).getUint32(6, false);
+  if (HEADER_REGION + length * 8 * R_PAYLOAD > cap) return { status: "corrupt", version };
+  return { status: "ok", version, encrypted, length };
+}
 
-  if (encrypted && (!password || password.length === 0)) {
-    throw new Error("this message is encrypted — a password is required");
-  }
+/** Check for a robust-mode message without a password and without throwing. */
+export function probeRobust(image: ImageData): ProbeResult {
+  return toProbe(readHeader(image));
+}
+
+/**
+ * Decode a robust-mode message from `image`. Supply `password` if encrypted.
+ * Throws a StegoError: NO_MESSAGE (not a robust stego image, too small, or it
+ * was resized), BAD_VERSION, CORRUPT, PASSWORD_REQUIRED or BAD_PASSWORD.
+ */
+export async function decodeRobust(image: ImageData, password?: string): Promise<string> {
+  const { encrypted, length } = requireHeader(readHeader(image), password, {
+    none: "no robust-mode message found (bad magic — wrong mode, or the image was resized)",
+    version: "unsupported robust version",
+    corrupt: "declared length exceeds image capacity — corrupt header, wrong mode, or the image was resized",
+  });
 
   const payloadRegion = length * 8 * R_PAYLOAD;
-  if (HEADER_REGION + payloadRegion > cap) {
-    throw new Error("declared length exceeds image capacity — corrupt header, wrong mode, or the image was resized");
-  }
-
   const all = extractBits(image, HEADER_REGION + payloadRegion, { step: STEP });
   const payloadBits = repDecode(all.subarray(HEADER_REGION), length * 8, R_PAYLOAD);
   const payload = bitsToBytes(payloadBits);

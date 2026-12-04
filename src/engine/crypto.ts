@@ -5,6 +5,8 @@
 // GCM authentication means a wrong password (or any tampering) makes decrypt()
 // reject rather than return garbage. DOM-free: uses only globalThis.crypto.
 
+import { StegoError } from "./errors";
+
 const PBKDF2_ITERATIONS = 250_000;
 const SALT_BYTES = 16;
 const IV_BYTES = 12;
@@ -57,7 +59,7 @@ export async function encrypt(plaintext: string, password: string): Promise<Uint
  */
 export async function decrypt(blob: Uint8Array, password: string): Promise<string> {
   if (blob.length < SALT_BYTES + IV_BYTES) {
-    throw new Error("ciphertext too short");
+    throw new StegoError("CORRUPT", "ciphertext too short");
   }
   const salt = blob.subarray(0, SALT_BYTES);
   const iv = blob.subarray(SALT_BYTES, SALT_BYTES + IV_BYTES);
@@ -70,7 +72,7 @@ export async function decrypt(blob: Uint8Array, password: string): Promise<strin
   try {
     plaintext = await crypto.subtle.decrypt({ name: "AES-GCM", iv }, key, ciphertext);
   } catch {
-    throw new Error("wrong password, or the image was altered/recompressed");
+    throw new StegoError("BAD_PASSWORD", "wrong password, or the image was altered/recompressed");
   }
   return dec.decode(plaintext);
 }

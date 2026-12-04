@@ -11,6 +11,8 @@ import { embedBits, extractBits, blockCapacity } from "../src/engine/dct";
 import { encodeRobust, decodeRobust, robustMessageCapacityBytes } from "../src/engine/robust";
 import { embedCoarse, extractCoarse, coarseCapacity } from "../src/engine/coarse";
 import { encodeResilient, decodeResilient, resilientMessageCapacityBytes } from "../src/engine/resilient";
+import { probe, probeRobust, probeResilient, probeAny, decodeAny, StegoError, isStegoError } from "../src/engine";
+import { encrypt } from "../src/engine/crypto";
 
 // --- ImageData shim ---------------------------------------------------------
 if (typeof (globalThis as any).ImageData === "undefined") {
@@ -393,6 +395,122 @@ async function main() {
     const cap = resilientMessageCapacityBytes();
     ok("resilient capacity is a sane fixed figure", cap > 40 && cap < 200);
     ok("resilient over-capacity is rejected", await throws(() => encodeResilient(img, "x".repeat(cap + 1))));
+  }
+
+  // 26. Typed errors: each failure carries a stable code.
+  {
+    const code = async (fn: () => Promise<unknown>): Promise<string | undefined> => {
+      try {
+        await fn();
+      } catch (e) {
+        return isStegoError(e) ? e.code : `untyped:${String(e)}`;
+      }
+      return undefined;
+    };
+    const plain = makeImage(64, 64);
+    const lossEnc = await encode(plain, "secret", "pw");
+    ok("error code NO_MESSAGE (lossless, clean image)", (await code(() => decode(plain))) === "NO_MESSAGE");
+    ok("error code PASSWORD_REQUIRED", (await code(() => decode(lossEnc))) === "PASSWORD_REQUIRED");
+    ok("error code BAD_PASSWORD", (await code(() => decode(lossEnc, "nope"))) === "BAD_PASSWORD");
+    ok("error code TOO_LARGE (lossless)", (await code(() => encode(makeImage(8, 8), "x".repeat(100)))) === "TOO_LARGE");
+    ok("error code NO_MESSAGE (robust, tiny image)", (await code(() => decodeRobust(makeImage(16, 16)))) === "NO_MESSAGE");
+    ok(
+      "error code TOO_LARGE (resilient)",
+      (await code(() => encodeResilient(makeSmoothImage(256, 256), "x".repeat(resilientMessageCapacityBytes() + 1)))) ===
+        "TOO_LARGE",
+    );
+    ok("StegoError is an Error", new StegoError("CORRUPT", "x") instanceof Error);
+  }
+
+  // 27. Unsupported version → BAD_VERSION from decode, supported:false from probe.
+  {
+    const img = makeImage(64, 64);
+    const out = await encode(img, "hello");
+    // Forge version 99: rewrite header byte 4 through the public permutation.
+    const forged = await encode(img, "hello");
+    const { makeSlotMapper: msm, deriveScatterKey: dsk } = await import("../src/engine/scatter");
+    const pub = msm(img.width * img.height * 3, dsk());
+    for (let b = 0; b < 8; b++) {
+      const k = 4 * 8 + b;
+      const bit = (99 >> (7 - b)) & 1;
+      const slot = pub(k);
+      const px = Math.floor(slot / 3);
+      const p = px * 4 + (slot - px * 3);
+      forged.data[p] = (forged.data[p] & 0xfe) | bit;
+    }
+    const pr = probe(forged);
+    ok("probe: unknown version → found, supported:false", pr.found && !pr.supported && pr.version === 99);
+    let c: string | undefined;
+    try {
+      await decode(forged);
+    } catch (e) {
+      c = isStegoError(e) ? e.code : undefined;
+    }
+    ok("decode: unknown version → BAD_VERSION", c === "BAD_VERSION");
+    ok("unforged copy still decodes", (await decode(out)) === "hello");
+  }
+
+  // 28. probe() per mode: no password, no throw, correct flags + length.
+  {
+    const img = makeImage(64, 64);
+    ok("probe: clean image → not found", probe(img).found === false);
+    ok("probe: tiny 2×2 image → not found (no throw)", probe(makeImage(2, 2)).found === false);
+    const p1 = probe(await encode(img, "hello"));
+    ok("probe: plaintext → found, not encrypted, length 5", p1.found && p1.supported && !p1.encrypted && p1.length === 5);
+    const p2 = probe(await encode(img, "hello", "pw"));
+    ok("probe: encrypted → found, encrypted, length 5+44", p2.found && p2.supported && p2.encrypted && p2.length === 49);
+
+    const smooth = makeSmoothImage(512, 512);
+    ok("probeRobust: clean image → not found", probeRobust(smooth).found === false);
+    ok("probeRobust: tiny image → not found (no throw)", probeRobust(makeImage(16, 16)).found === false);
+    const pr = probeRobust(await encodeRobust(smooth, "hi", "pw"));
+    ok("probeRobust: encrypted hit", pr.found && pr.supported && pr.encrypted && pr.length === 46);
+
+    const big = makeSmoothImage(512, 512);
+    ok("probeResilient: clean image → not found", probeResilient(big).found === false);
+    const pz = probeResilient(boxDownscale2x(await encodeResilient(big, "hey")));
+    ok("probeResilient: plaintext hit after 2× downscale", pz.found && pz.supported && !pz.encrypted && pz.length === 3);
+  }
+
+  // 29. probeAny / decodeAny pick the right mode.
+  {
+    const img = makeImage(64, 64);
+    const smooth = makeSmoothImage(512, 512);
+    const big = makeSmoothImage(512, 512);
+    ok("probeAny: clean image → null", probeAny(img) === null);
+    ok("probeAny: lossless", probeAny(await encode(img, "a"))?.mode === "lossless");
+    ok("probeAny: robust", probeAny(await encodeRobust(smooth, "a"))?.mode === "robust");
+    ok("probeAny: resilient", probeAny(await encodeResilient(big, "a"))?.mode === "resilient");
+
+    const r = await decodeAny(await encodeRobust(smooth, "via any", "pw"), "pw");
+    ok("decodeAny: robust encrypted roundtrip", r.mode === "robust" && r.message === "via any");
+    let c: string | undefined;
+    try {
+      await decodeAny(img);
+    } catch (e) {
+      c = isStegoError(e) ? e.code : undefined;
+    }
+    ok("decodeAny: clean image → NO_MESSAGE", c === "NO_MESSAGE");
+    try {
+      await decodeAny(await encodeResilient(big, "x", "pw"));
+      c = undefined;
+    } catch (e) {
+      c = isStegoError(e) ? e.code : undefined;
+    }
+    ok("decodeAny: encrypted without password → PASSWORD_REQUIRED", c === "PASSWORD_REQUIRED");
+  }
+
+  // 30. Truncated ciphertext → CORRUPT (crypto layer).
+  {
+    const { decrypt } = await import("../src/engine/crypto");
+    let c: string | undefined;
+    try {
+      await decrypt(new Uint8Array(10), "pw");
+    } catch (e) {
+      c = isStegoError(e) ? e.code : undefined;
+    }
+    ok("decrypt: truncated blob → CORRUPT", c === "CORRUPT");
+    ok("encrypt overhead is 44 bytes", (await encrypt("abc", "pw")).length === 3 + 44);
   }
 
   console.log(`\n${passed} passed, ${failed} failed`);

@@ -27,7 +27,7 @@ Toolchain is [Bun](https://bun.sh) (the environment has no Node).
 
 ```bash
 bun install
-bun run test      # engine proof — 35/35 headless tests
+bun run test      # engine proof — 63/63 headless tests
 bun run typecheck # tsc --noEmit
 bun run dev       # http://localhost:5173
 bun run build     # production build: service worker + manifest + precache
@@ -98,6 +98,12 @@ The modules:
   preserves; the fractional grid makes uniform scaling resync-free).
 - **`resilient.ts`** — the resize-robust codec: header framing + AES-GCM + ECC
   over `coarse.ts` at a fixed 48×48 grid, Δ=16 (chosen by measurement).
+- **`errors.ts`** — `StegoError` with a stable `code` (`NO_MESSAGE`,
+  `BAD_VERSION`, `PASSWORD_REQUIRED`, `BAD_PASSWORD`, `CORRUPT`, `TOO_LARGE`),
+  so callers branch on codes instead of message text.
+- **`index.ts`** — the public entry point: re-exports all codecs plus
+  `probe` / `probeRobust` / `probeResilient` (read only the public header — no
+  password, never throws), and the mode-agnostic `probeAny()` / `decodeAny()`.
 
 The UI shell (`src/ui.ts`, `src/main.ts`) only shuttles pixels between file
 inputs, a `<canvas>` and the codec.
@@ -155,7 +161,7 @@ src/engine/{crypto,stego,scatter,codec}.ts  lossless (PNG) LSB engine
 src/engine/{dct,robust}.ts                  robust (JPEG) DCT/QIM engine
 src/engine/{coarse,resilient}.ts            resize-robust (JPEG) tile-mean QIM engine
 src/{ui,main}.ts, src/styles.css            PWA shell (three-mode UI)
-test/engine.test.ts                         35 headless tests: roundtrip / tamper / capacity
+test/engine.test.ts                         63 headless tests: roundtrip / tamper / capacity
                                             / LSB / scatter / dct / robust / coarse / resilient
 tools/dct-robustness/                       JPEG-survival measurement harness + FINDINGS
 tools/resize-robustness/                    downscale-survival harness + FINDINGS

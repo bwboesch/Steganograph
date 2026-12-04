@@ -12,6 +12,7 @@
 import { encrypt, decrypt } from "./crypto";
 import { capacityBytes, embed, extract } from "./stego";
 import { deriveScatterKey, makeSlotMapper } from "./scatter";
+import { StegoError, requireHeader, toProbe, type HeaderRead, type ProbeResult } from "./errors";
 
 const MAGIC = new Uint8Array([0x53, 0x54, 0x47, 0x31]); // "STG1"
 const VERSION = 2; // v2 = scattered layout
@@ -65,7 +66,8 @@ export async function encode(
   frame.set(payload, HEADER_BYTES);
 
   if (frame.length > capacityBytes(image)) {
-    throw new Error(
+    throw new StegoError(
+      "TOO_LARGE",
       `message too large for this image (need ${frame.length} bytes, capacity ${capacityBytes(image)})`,
     );
   }
@@ -73,31 +75,42 @@ export async function encode(
   return embed(image, frame, frameMapper(image, encrypted, password));
 }
 
+/** Read the public header (no password needed — it rides the public permutation). */
+function readHeader(image: ImageData): HeaderRead {
+  if (image.width * image.height * 3 < HEADER_BITS) return { status: "none" };
+
+  const header = extract(image, HEADER_BYTES, frameMapper(image, false));
+  for (let i = 0; i < MAGIC.length; i++) {
+    if (header[i] !== MAGIC[i]) return { status: "none" };
+  }
+  const version = header[4];
+  if (version !== VERSION) return { status: "version", version };
+
+  const encrypted = !!(header[5] & FLAG_ENCRYPTED);
+  const length = new DataView(header.buffer, header.byteOffset, HEADER_BYTES).getUint32(6, false);
+  if (HEADER_BYTES + length > capacityBytes(image)) return { status: "corrupt", version };
+  return { status: "ok", version, encrypted, length };
+}
+
+/**
+ * Check for a lossless-mode message without a password and without throwing.
+ * Reveals only what the public header says: present?, encrypted?, length.
+ */
+export function probe(image: ImageData): ProbeResult {
+  return toProbe(readHeader(image));
+}
+
 /**
  * Decode a message from `image`. Supply `password` if the payload is encrypted.
- * Throws on a bad header, a wrong/missing password, or truncated data.
+ * Throws a StegoError: NO_MESSAGE, BAD_VERSION, CORRUPT, PASSWORD_REQUIRED or
+ * BAD_PASSWORD.
  */
 export async function decode(image: ImageData, password?: string): Promise<string> {
-  // Header rides the public permutation — readable without a password.
-  const headerMap = frameMapper(image, false); // only the header region is touched here
-  const header = extract(image, HEADER_BYTES, headerMap);
-
-  for (let i = 0; i < MAGIC.length; i++) {
-    if (header[i] !== MAGIC[i]) {
-      throw new Error("no hidden message found (bad magic)");
-    }
-  }
-  if (header[4] !== VERSION) {
-    throw new Error(`unsupported version: ${header[4]}`);
-  }
-
-  const flags = header[5];
-  const encrypted = !!(flags & FLAG_ENCRYPTED);
-  const length = new DataView(header.buffer, header.byteOffset, HEADER_BYTES).getUint32(6, false);
-
-  if (encrypted && (!password || password.length === 0)) {
-    throw new Error("this message is encrypted — a password is required");
-  }
+  const { encrypted, length } = requireHeader(readHeader(image), password, {
+    none: "no hidden message found (bad magic)",
+    version: "unsupported version",
+    corrupt: "declared length exceeds image capacity — corrupt header",
+  });
 
   const full = extract(image, HEADER_BYTES + length, frameMapper(image, encrypted, password));
   const payload = full.subarray(HEADER_BYTES);

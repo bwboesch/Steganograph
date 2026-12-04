@@ -15,6 +15,7 @@
 
 import { encrypt, decrypt } from "./crypto";
 import { embedCoarse, extractCoarse, coarseCapacity } from "./coarse";
+import { StegoError, requireHeader, toProbe, type HeaderRead, type ProbeResult } from "./errors";
 
 const MAGIC = new Uint8Array([0x53, 0x54, 0x47, 0x5a]); // "STGZ"
 const VERSION = 1;
@@ -101,7 +102,8 @@ export async function encodeResilient(
   const total = encHeader.length + encPayload.length;
 
   if (total > CAP) {
-    throw new Error(
+    throw new StegoError(
+      "TOO_LARGE",
       `message too large for resize-robust mode (max ${resilientMessageCapacityBytes()} bytes ` +
         `plaintext, ~${Math.max(0, resilientMessageCapacityBytes() - 44)} bytes encrypted)`,
     );
@@ -113,41 +115,45 @@ export async function encodeResilient(
   return embedCoarse(image, bits, { tiles: TILES, step: STEP });
 }
 
-/**
- * Decode a resize-robust message from `image` (possibly downscaled). Supply
- * `password` if encrypted. Throws on a bad header, wrong/missing password, or a
- * declared length that can't fit the fixed grid.
- */
-export async function decodeResilient(image: ImageData, password?: string): Promise<string> {
+/** Read the ECC-protected public header from the fixed tile grid (no password needed). */
+function readHeader(image: ImageData): HeaderRead {
   const headerBits = repDecode(
     extractCoarse(image, HEADER_REGION, { tiles: TILES, step: STEP }),
     HEADER_BITS,
     R_HEADER,
   );
   const header = bitsToBytes(headerBits);
-
   for (let i = 0; i < MAGIC.length; i++) {
-    if (header[i] !== MAGIC[i]) {
-      throw new Error("no resize-robust message found (bad magic — wrong mode, or the image was cropped/rotated)");
-    }
+    if (header[i] !== MAGIC[i]) return { status: "none" };
   }
-  if (header[4] !== VERSION) {
-    throw new Error(`unsupported resize-robust version: ${header[4]}`);
-  }
+  const version = header[4];
+  if (version !== VERSION) return { status: "version", version };
 
-  const flags = header[5];
-  const encrypted = !!(flags & FLAG_ENCRYPTED);
+  const encrypted = !!(header[5] & FLAG_ENCRYPTED);
   const length = new DataView(header.buffer, header.byteOffset, HEADER_BYTES).getUint32(6, false);
+  if (HEADER_REGION + length * 8 * R_PAYLOAD > CAP) return { status: "corrupt", version };
+  return { status: "ok", version, encrypted, length };
+}
 
-  if (encrypted && (!password || password.length === 0)) {
-    throw new Error("this message is encrypted — a password is required");
-  }
+/** Check for a resize-robust message without a password and without throwing. */
+export function probeResilient(image: ImageData): ProbeResult {
+  return toProbe(readHeader(image));
+}
+
+/**
+ * Decode a resize-robust message from `image` (possibly downscaled). Supply
+ * `password` if encrypted. Throws a StegoError: NO_MESSAGE (wrong mode, or the
+ * image was cropped/rotated), BAD_VERSION, CORRUPT, PASSWORD_REQUIRED or
+ * BAD_PASSWORD.
+ */
+export async function decodeResilient(image: ImageData, password?: string): Promise<string> {
+  const { encrypted, length } = requireHeader(readHeader(image), password, {
+    none: "no resize-robust message found (bad magic — wrong mode, or the image was cropped/rotated)",
+    version: "unsupported resize-robust version",
+    corrupt: "declared length exceeds capacity — corrupt header, wrong mode, or the image was cropped",
+  });
 
   const payloadRegion = length * 8 * R_PAYLOAD;
-  if (HEADER_REGION + payloadRegion > CAP) {
-    throw new Error("declared length exceeds capacity — corrupt header, wrong mode, or the image was cropped");
-  }
-
   const all = extractCoarse(image, HEADER_REGION + payloadRegion, { tiles: TILES, step: STEP });
   const payloadBits = repDecode(all.subarray(HEADER_REGION), length * 8, R_PAYLOAD);
   const payload = bitsToBytes(payloadBits);

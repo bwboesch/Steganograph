@@ -2,11 +2,16 @@
 // the DOM-free engine; this module only moves pixels between <input>, <canvas>
 // and the codec, and reports status.
 
-import { encode, decode, messageCapacityBytes } from "./engine/codec";
-import { encodeRobust, decodeRobust, robustMessageCapacityBytes } from "./engine/robust";
-import { encodeResilient, decodeResilient, resilientMessageCapacityBytes } from "./engine/resilient";
-
-type Mode = "lossless" | "robust" | "resilient";
+import {
+  encode,
+  messageCapacityBytes,
+  encodeRobust,
+  robustMessageCapacityBytes,
+  encodeResilient,
+  resilientMessageCapacityBytes,
+  decodeAny,
+  type Mode,
+} from "./engine";
 
 const $ = <T extends HTMLElement>(id: string): T => {
   const el = document.getElementById(id);
@@ -213,7 +218,7 @@ export function initUI(): void {
     setStatus(revealStatus, "Reading…");
     revealOutputField.hidden = true;
     try {
-      const { message, mode } = await revealAny(stegoImage, revealPassword.value || undefined);
+      const { message, mode } = await decodeAny(stegoImage, revealPassword.value || undefined);
       revealOutput.value = message;
       revealOutputField.hidden = false;
       setStatus(revealStatus, `Message revealed (${mode} mode).`, "ok");
@@ -223,31 +228,4 @@ export function initUI(): void {
       revealRun.disabled = false;
     }
   });
-}
-
-/**
- * Try each codec in turn. A "bad magic" error means that codec's header simply
- * isn't present → try the next. Any *definitive* error (valid header but
- * wrong/missing password, etc.) surfaces immediately instead of masquerading as
- * the next mode.
- */
-async function revealAny(
-  image: ImageData,
-  password?: string,
-): Promise<{ message: string; mode: Mode }> {
-  const chain: [Mode, (i: ImageData, p?: string) => Promise<string>][] = [
-    ["lossless", decode],
-    ["robust", decodeRobust],
-    ["resilient", decodeResilient],
-  ];
-  for (let i = 0; i < chain.length; i++) {
-    const [mode, fn] = chain[i];
-    try {
-      return { message: await fn(image, password), mode };
-    } catch (e) {
-      const isBadMagic = /bad magic/i.test(String(e instanceof Error ? e.message : e));
-      if (!isBadMagic || i === chain.length - 1) throw e;
-    }
-  }
-  throw new Error("no hidden message found");
 }

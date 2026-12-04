@@ -14,6 +14,8 @@
 // when the canvas is read back or re-encoded — which would corrupt the payload.
 // We therefore force every pixel opaque (alpha = 255) while embedding.
 
+import { StegoError } from "./errors";
+
 /** Identity slot order: bit i → slot i (front-to-back R,G,B). */
 const IDENTITY = (i: number): number => i;
 
@@ -35,7 +37,8 @@ export function embed(
   const totalSlots = image.width * image.height * 3;
   const totalBits = bytes.length * 8;
   if (totalBits > totalSlots) {
-    throw new Error(
+    throw new StegoError(
+      "TOO_LARGE",
       `payload too large: ${bytes.length} bytes > capacity ${Math.floor(totalSlots / 8)} bytes`,
     );
   }
@@ -70,7 +73,7 @@ export function extract(
   const totalSlots = image.width * image.height * 3;
   const totalBits = length * 8;
   if (totalBits > totalSlots) {
-    throw new Error("image too small to contain the requested payload");
+    throw new StegoError("CORRUPT", "image too small to contain the requested payload");
   }
 
   const out = new Uint8Array(length);
