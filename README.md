@@ -21,6 +21,20 @@ Chrome and tap **Install app** to add it to your home screen.
   <img src="docs/screenshot.png" alt="Steganograph — the Hide panel: carrier image, secret message, optional password, and an Embed &amp; download PNG button" width="480">
 </p>
 
+## Download
+
+Every [release](https://github.com/bwboesch/Steganograph/releases/latest) ships:
+
+- **`Steganograph-portable.zip`** — one self-contained `Steganograph.html` plus
+  `READ-ME-FIRST.txt`. Double-click the HTML: no install, no server, works
+  offline. Ideal to hand to the person you're exchanging images with.
+- **`steganograph-pwa-<version>.zip`** — the production PWA build (`dist/`) to
+  host yourself on any HTTPS static host.
+- A **Thunderbird add-on** using the same engine lives in
+  [Steganograph-Thunderbird](https://github.com/bwboesch/Steganograph-Thunderbird/releases).
+
+Build the portable file yourself with `bun run build:share` (→ `share/share.html`).
+
 ## Quick start
 
 Toolchain is [Bun](https://bun.sh) (the environment has no Node).

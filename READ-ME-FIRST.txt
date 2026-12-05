@@ -3,7 +3,7 @@ STEGANOGRAPH — read me first
 
 What this is
 ------------
-A tiny, fully-offline tool that HIDES a text message inside a PNG image, and
+A tiny, fully-offline tool that HIDES a text message inside an image, and
 REVEALS it back. Optionally the message is encrypted with a password (AES-256).
 Nothing you do here is ever sent anywhere — it all runs on your own device.
 
@@ -15,26 +15,35 @@ How to open it
 To HIDE a message
 -----------------
 1. Open the "Hide" tab.
-2. Choose a PNG (or any) image to hide the message inside.
-3. Type your message. If you want it encrypted, enter a password.
-4. Click Hide, then download the resulting PNG.
-5. Send that PNG to the other person.
+2. Pick a MODE (see "Which mode?" below). If unsure: Lossless (PNG).
+3. Choose an image to hide the message inside.
+4. Type your message. If you want it encrypted, enter a password.
+5. Click the button, then download the resulting image
+   (a PNG in Lossless mode, a JPEG in the two robust modes).
+6. Send that image to the other person.
 
 To REVEAL a message
 -------------------
 1. Open the "Reveal" tab.
-2. Choose the PNG you received.
+2. Choose the image you received. The mode is detected automatically.
 3. If it was encrypted, enter the same password.
 4. Click Reveal — the hidden message appears.
 
-IMPORTANT — share the output ONLY as a PNG
-------------------------------------------
-The hidden data lives in tiny pixel details. Sending the image as JPEG, a
-screenshot, or through most chat apps (WhatsApp, Telegram "photo", etc.)
-RE-COMPRESSES it and DESTROYS the hidden message.
+Which mode?
+-----------
+The hidden data lives in tiny pixel details. How the image travels decides
+which mode survives the trip:
 
-- Send the PNG as a FILE / DOCUMENT / attachment, not as a "photo".
-- Do not screenshot it. Do not convert it to JPEG.
+- Lossless (PNG) — the most room for text. Breaks on ANY re-compression.
+  Send the PNG as a FILE / DOCUMENT / e-mail attachment, never as a "photo".
+  Do not screenshot it, do not convert it.
+
+- Robust (JPEG) — survives JPEG re-compression (e-mail, Telegram "as file",
+  Signal original quality, cloud links). Does NOT survive resizing.
+
+- Resize-robust (JPEG) — also survives messengers that shrink images
+  (WhatsApp, Instagram). Room for only a short note: ~79 characters,
+  ~35 with a password. Cropping or rotating still destroys it.
 
 Security note
 -------------
